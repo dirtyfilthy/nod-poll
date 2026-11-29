@@ -129,7 +129,8 @@ def _retally(run_dir: Path, judge: str, rate: bool) -> int:
     data = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
     answers = []
     for raw in data["answers"]:
-        raw = {k: v for k, v in raw.items() if k != "path"}
+        # "path" and "citations" are derived for the report, not Answer fields.
+        raw = {k: v for k, v in raw.items() if k not in ("path", "citations")}
         a = Answer(**raw)
         f = run_dir / "answers" / a.slug / ANSWER_FILE
         a.text = f.read_text(encoding="utf-8").strip() if f.exists() else ""

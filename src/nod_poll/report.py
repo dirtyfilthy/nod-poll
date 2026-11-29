@@ -6,6 +6,8 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
+from nod_poll import citations
+from nod_poll.citations import CiteCheck
 from nod_poll.panel import Answer
 from nod_poll.tally import Claim, Point, Tally
 
@@ -21,6 +23,7 @@ def render(
     answers: list[Answer],
     tally: Tally | None,
     judge_cost: float,
+    cites: dict[str, CiteCheck] | None = None,
 ) -> str:
     out = [f"# Poll\n\n> {question.strip()}\n"]
     if repo:
@@ -63,6 +66,8 @@ def render(
     elif answered:
         out.append("_No points were extracted; read the answers below._\n")
 
+    out += _citations(cites)
+
     out.append("## Panel\n")
     out.append("| Model | Answer | Calls | Cost | Time |")
     out.append("| --- | --- | ---: | ---: | ---: |")
@@ -74,6 +79,32 @@ def render(
         out.append(f"| `{a.model}` | {status} | {a.calls} | ${a.cost:.4f} | {a.seconds:.0f}s |")
     out.append(f"| judge `{judge}` | | | ${judge_cost:.4f} | |")
     return "\n".join(out) + "\n"
+
+
+def _citations(cites: dict[str, CiteCheck] | None) -> list[str]:
+    """The citation-check section: how many `path:line` citations resolve
+    against the codebase the panel saw, and the ones that didn't."""
+
+    if not cites:
+        return []
+    checked = sum(c.checked for c in cites.values())
+    if not checked:
+        return []
+    bad = sum(len(c.problems) for c in cites.values())
+    out = ["## Citations\n", (
+        f"{checked - bad} of {checked} `path:line` citations resolve against the "
+        "codebase the panel saw, checked here rather than by the judge. A model "
+        "that cites a file or line that isn't there has made it up.\n"
+    )]
+    flagged = [(m, c) for m, c in cites.items() if c.problems]
+    if not flagged:
+        out.append("All of them resolve.\n")
+        return out
+    for model, c in flagged:
+        out.append(f"- `{model}` — {len(c.problems)} didn't resolve:")
+        out += [f"  - `{p.ref}` — {p.reason}" for p in c.problems]
+    out.append("")
+    return out
 
 
 def _point(num: int, p: Point, n: int) -> str:
@@ -102,7 +133,8 @@ def write(
     judge_cost: float,
     judge_error: str = "",
 ) -> Path:
-    md = render(question, repo, judge, answers, tally, judge_cost)
+    cites = citations.check_answers(answers, repo) if repo and repo.is_dir() else {}
+    md = render(question, repo, judge, answers, tally, judge_cost, cites)
     if judge_error:
         md += f"\n**Tally failed:** {judge_error}\n"
     (run_dir / "report.md").write_text(md, encoding="utf-8")
@@ -112,7 +144,12 @@ def write(
         "judge": judge,
         "judge_cost": judge_cost,
         "judge_error": judge_error or None,
-        "answers": [{k: v for k, v in asdict(a).items() if k != "text"} | {"path": a.path} for a in answers],
+        "answers": [
+            {k: v for k, v in asdict(a).items() if k != "text"}
+            | {"path": a.path}
+            | ({"citations": asdict(cites[a.model])} if a.model in cites else {})
+            for a in answers
+        ],
         "points": [
             {
                 "point": p.point,

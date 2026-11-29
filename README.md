@@ -24,8 +24,8 @@ uv run nod-poll --retally ~/.nod-poll/runs/20261121-... --rate   # ...and have t
 
 ```
 <run>/
-  report.md               points sorted by how many models made them, disagreements, cost table
-  report.json             the same, plus every extracted claim and which group it landed in
+  report.md               points sorted by how many models made them, disagreements, citation check, cost table
+  report.json             the same, plus every extracted claim, which group it landed in, and each answer's citation check
   question.md, run.json
   answers/<model>/answer.md   each model's own answer (its /workspace)
   answers/<model>/ratings.json   with --rate: that model's score for each point
@@ -53,6 +53,22 @@ Runs go to `~/.nod-poll/runs/<time>-<question>` unless you pass `-o` or set
    point's count is the number of distinct models with a claim in its group. Two
    claims from one model in the same group count once. Claims the judge drops come
    back as points of their own, and ids it invents are ignored.
+
+## Checking citations
+
+When a codebase is mounted, the panelists cite code as `path:line`. The report
+resolves every such citation in every answer against the tree the panel saw and
+flags the ones that don't exist: a file that isn't there, or a line past the end
+of the file. This is done here, not by the judge — a model inventing a `path:line`
+is the one hallucination this is prone to, and a lookup catches it more surely
+than asking a model whether a line is real.
+
+- A bare basename (`foo.py:5`) resolves to a unique matching file; a name that
+  matches several files is left alone (it exists; the line isn't pinned).
+- The `## Citations` section of `report.md` gives the resolve rate and lists the
+  citations that didn't, per model. `report.json` carries the same under each
+  answer's `citations` (`checked`, `resolved`, `problems`).
+- Non-code `path:line` lookalikes (a time, `host:port`, a version) are ignored.
 
 ## Rating the points (`--rate`)
 
