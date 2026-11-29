@@ -64,6 +64,13 @@ class JudgeError(RuntimeError):
     pass
 
 
+class JudgeRefusal(JudgeError):
+    """The judge returned an empty reply, most often a content-filter refusal
+    (a 200 with no content and finish_reason `content_filter`). Kept distinct
+    from a JSON-parse error so the caller can fall back to another judge rather
+    than fail the whole tally."""
+
+
 @dataclass
 class Claim:
     id: str
@@ -140,6 +147,13 @@ def ask_json(complete: Complete, prompt: str, body: str, tries: int = 2) -> dict
     messages = [system(prompt), user(body)]
     for attempt in range(tries):
         reply = complete(messages)
+        if not reply.strip():
+            # An empty reply is a refusal (content filter), not malformed JSON:
+            # retrying the same judge won't help, so signal it for a fallback.
+            raise JudgeRefusal(
+                "the judge returned an empty reply (it may have refused the "
+                "content — try a different judge with -j or $NOD_POLL_JUDGE)"
+            )
         try:
             return parse_json(reply)
         except JudgeError as exc:

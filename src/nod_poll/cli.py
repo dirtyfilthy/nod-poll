@@ -17,7 +17,7 @@ from nod.provider import OpenAICompatibleProvider, ProviderError
 
 from nod_poll import rating, report
 from nod_poll.panel import ANSWER_FILE, Answer, ask, write_config
-from nod_poll.tally import JudgeError, tally
+from nod_poll.tally import JudgeError, JudgeRefusal, Tally, tally
 
 DEFAULT_MODELS = [
     "anthropic/claude-sonnet-5.5",
@@ -27,6 +27,11 @@ DEFAULT_MODELS = [
     "moonshotai/kimi-k3.1-pro",
 ]
 DEFAULT_JUDGE = "anthropic/claude-sonnet-5.5"
+# A judge that refuses the content (Claude content-filters offensive-security
+# answers, say) returns an empty reply; the tally then falls back to the next
+# model here. Override the list with $NOD_POLL_JUDGE_FALLBACK (comma-separated,
+# empty to disable). Kimi doesn't refuse that content and is a capable judge.
+DEFAULT_JUDGE_FALLBACK = "moonshotai/kimi-k3.1-pro"
 DEFAULT_RUNS_DIR = "~/.nod-poll/runs"
 
 
@@ -150,15 +155,16 @@ def _finish(run_dir: Path, question: str, repo: Path | None, judge: str, answers
     config), the panelists that answered then rate the points."""
 
     answered = [(a.model, a.text) for a in answers if a.ok]
-    meter = CostMeter(OpenAICompatibleProvider(model=judge, provider_routing={}))
     result, claims, error = None, [], ""
+    used_judge, judge_cost = judge, 0.0
     if answered:
-        print(f"tallying {len(answered)} answers with {judge}...", flush=True)
-        try:
-            result, claims = tally(lambda msgs: meter.complete(msgs).text, question, answered)
-        except (JudgeError, ProviderError) as exc:
-            error = str(exc)
-            print(f"tally failed: {error}", file=sys.stderr)
+        def make_complete(model: str):
+            meter = CostMeter(OpenAICompatibleProvider(model=model, provider_routing={}))
+            return (lambda msgs: meter.complete(msgs).text), (lambda: meter.cost)
+
+        result, claims, used_judge, judge_cost, error = _tally_with_fallback(
+            question, answered, _judge_chain(judge), make_complete
+        )
     raters = [a for a in answers if a.ok]
     if rate_config and result and result.points:
         if len(raters) < 2:
@@ -166,13 +172,57 @@ def _finish(run_dir: Path, question: str, repo: Path | None, judge: str, answers
         else:
             print(f"rating {len(result.points)} points with {len(raters)} models...", flush=True)
             result = rating.rate(result, raters, run_dir, rate_config, repo, on_done=_rated)
-    path = report.write(run_dir, question, repo, judge, answers, result, claims,
-                        round(meter.cost, 6), error)
+    path = report.write(run_dir, question, repo, used_judge, answers, result, claims,
+                        round(judge_cost, 6), error)
     if result:
         shared = sum(1 for p in result.points if p.count > 1)
         print(f"{len(result.points)} points, {shared} made by more than one model")
     print(f"report: {path}")
     return 0 if answered and not error else 1
+
+
+def _judge_chain(judge: str) -> list[str]:
+    """The judge to try first, then the fallbacks (from $NOD_POLL_JUDGE_FALLBACK,
+    else the built-in one), with duplicates and the primary removed from the
+    tail. An empty env value means no fallback."""
+
+    raw = os.environ.get("NOD_POLL_JUDGE_FALLBACK", DEFAULT_JUDGE_FALLBACK)
+    fallbacks = [m.strip() for m in raw.split(",") if m.strip()]
+    return list(dict.fromkeys([judge, *fallbacks]))
+
+
+def _tally_with_fallback(
+    question: str,
+    answered: list[tuple[str, str]],
+    judges: list[str],
+    make_complete,
+) -> tuple[Tally | None, list, str, float, str]:
+    """Tally with the first judge; fall back to the next only when a judge
+    refuses (returns an empty reply). A bad-JSON or provider error stops there,
+    since another judge is unlikely to fix it. Returns the tally (or None), the
+    claims, the judge that was used, the summed judge cost, and any error."""
+
+    cost = 0.0
+    error = ""
+    for i, model in enumerate(judges):
+        complete, get_cost = make_complete(model)
+        print(f"tallying {len(answered)} answers with {model}...", flush=True)
+        try:
+            result, claims = tally(complete, question, answered)
+            return result, claims, model, cost + get_cost(), ""
+        except JudgeRefusal as exc:
+            cost += get_cost()
+            error = str(exc)
+            if i + 1 < len(judges):
+                print(f"{model} returned nothing (likely refused the content); "
+                      f"falling back to {judges[i + 1]}", file=sys.stderr)
+                continue
+            print(f"tally failed: every judge refused ({error})", file=sys.stderr)
+        except (JudgeError, ProviderError) as exc:
+            error = str(exc)
+            print(f"tally failed: {error}", file=sys.stderr)
+            return None, [], model, cost + get_cost(), error
+    return None, [], judges[-1], cost, error
 
 
 def _rated(a: Answer, n: int, error: str) -> None:

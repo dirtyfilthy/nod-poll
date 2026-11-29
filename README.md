@@ -70,6 +70,18 @@ than asking a model whether a line is real.
   answer's `citations` (`checked`, `resolved`, `problems`).
 - Non-code `path:line` lookalikes (a time, `host:port`, a version) are ignored.
 
+## When the judge refuses
+
+The default judge is Claude Sonnet, which content-filters some answers — an
+offensive-security brainstorm, say — returning an empty reply (a 200 with
+`finish_reason: content_filter`). When a judge does that, the tally falls back
+to the next model in the chain instead of failing. The default fallback is Kimi
+K3.1 Pro, which handles that content and judges well; set
+`$NOD_POLL_JUDGE_FALLBACK` (comma-separated, empty to disable) to change it. So
+Sonnet judges ordinary runs and a capable non-refusing model takes over exactly
+when Sonnet won't. Only an empty (refused) reply falls back — a bad-JSON or
+network error stops there, since another judge won't fix it.
+
 ## Rating the points (`--rate`)
 
 The count says how many models thought of a point, not whether it is any good. A

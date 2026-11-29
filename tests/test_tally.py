@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from nod_poll.tally import Claim, JudgeError, merge, parse_json, tally
+from nod_poll.tally import Claim, JudgeError, JudgeRefusal, ask_json, merge, parse_json, tally
 
 
 def claims():
@@ -62,6 +62,17 @@ def test_tally_end_to_end_with_fake_judge():
     t, cs = tally(complete, "does it work?", [("m/one", "yes"), ("m/two", "yep")])
     assert [c.id for c in cs] == ["a1", "b1"]
     assert len(t.points) == 1 and t.points[0].count == 2 and t.panel_size == 2
+
+
+def test_empty_judge_reply_is_a_refusal():
+    # An empty reply (a content-filter refusal) is distinct from bad JSON and
+    # must not be retried against the same judge.
+    calls = []
+    with pytest.raises(JudgeRefusal):
+        ask_json(lambda m: calls.append(1) or "", "sys", "body")
+    assert calls == [1]  # raised on the first empty reply, no same-judge retry
+    with pytest.raises(JudgeRefusal):
+        ask_json(lambda m: "   \n  ", "sys", "body")
 
 
 def test_judge_gets_a_retry_on_bad_json():
