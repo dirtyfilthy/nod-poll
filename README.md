@@ -107,7 +107,7 @@ worth doing) to 5 (right and important) with a one-line reason.
 
 | Flag | Default |
 | --- | --- |
-| `-m/--models` | `$NOD_POLL_MODELS`, else Sonnet 5.5, GPT-6.2 Sol, Gemini 4 Carbon, DeepSeek V4.1 Flash, Kimi K3.1 Pro |
+| `-m/--models` | `$NOD_POLL_MODELS`, else Sonnet 5.5, GPT-6.2 Sol, Gemini 4 Carbon, DeepSeek V4.1 Flash 1214, Kimi K3.1 Pro |
 | `-j/--judge` | `$NOD_POLL_JUDGE`, else `anthropic/claude-sonnet-5.5` |
 | `-r/--repo` | none: no codebase is mounted |
 | `--max-turns` | 40 provider round-trips per model |
