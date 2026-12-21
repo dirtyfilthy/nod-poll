@@ -23,7 +23,7 @@ DEFAULT_MODELS = [
     "anthropic/claude-sonnet-5.5",
     "openai/gpt-6.2-sol",
     "google/gemini-4-carbon",
-    "deepseek/deepseek-v4.1-flash",
+    "deepseek/deepseek-v4.1-flash-1214",
     "moonshotai/kimi-k3.1-pro",
 ]
 DEFAULT_JUDGE = "anthropic/claude-sonnet-5.5"
